@@ -20,6 +20,7 @@ import { handleStripeWebhook } from './lib/stripeWebhook.js';
 import { handleGetMe } from './lib/meHandler.js';
 import * as telegramLinkStore from './lib/telegramLinkStore.js';
 import * as telegramDeviceStore from './lib/telegramDeviceStore.js';
+import * as featuredCampaigns from './lib/featuredCampaigns.js';
 import { initMonitor, startMonitor, runMonitorCheck, monitorStatus } from './lib/monitor.js';
 
 
@@ -1730,7 +1731,7 @@ async function checkFavoritesAndNotify() {
             ? `🔔 <b>${newCampaigns[0].title}</b> har ${newCampaigns[0].multiplier}x bonus akkurat nå!`
             : `🔔 <b>${newCampaigns.length} favorittbutikker har kampanje!</b>`);
 
-      const msg = `${headerText}\n\n${tgLines}\n\n${BV_TG_REMINDER}`;
+      const msg = `${headerText}\n\n${tgLines}\n\n${BV_TG_REMINDER}${featuredCampaigns.telegramBlock()}`;
 
       const tgChatId = telegramDeviceStore.get(deviceId) || (favs.telegram ? telegramLinkStore.get(favs.telegram) : null);
       if (!tgChatId && favs.telegram) {
@@ -1746,7 +1747,7 @@ async function checkFavoritesAndNotify() {
         const emailHeader = isFreeTier
           ? (newCampaigns.length === 1 ? newCampaigns[0].title + ' er ukens beste tilbud!' : 'Ukens ' + newCampaigns.length + ' beste tilbud')
           : (newCampaigns.length === 1 ? newCampaigns[0].title + ' har kampanje!' : newCampaigns.length + ' favorittbutikker har kampanje!');
-        const htmlMsg = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2 style="color:#0F2340;">🔔 ${emailHeader}</h2>${htmlCards}${BV_EMAIL_REMINDER}</div>`;
+        const htmlMsg = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2 style="color:#0F2340;">🔔 ${emailHeader}</h2>${htmlCards}${BV_EMAIL_REMINDER}${featuredCampaigns.emailBlock()}</div>`;
         await sendEmail(
           favs.email,
           isFreeTier ? '🔔 Bonusvarsel – ukens beste tilbud!' : '🔔 Bonusvarsel – kampanje hos favorittene dine!',
@@ -1782,7 +1783,7 @@ app.post("/dev/test-weekly-fallback", express.json(), async (req, res) => {
     }
 
     const tgLines = topGeneral.map((c) => bvTelegramLine(c)).join("\n");
-    const msg = `🔔 <b>[TEST] ${topGeneral.length} tilbud du bør sjekke!</b>\n\n${tgLines}\n\n${BV_TG_REMINDER}\n\n<i>(Dette er en manuell test - den ekte ukentlige meldingen kommer fortsatt onsdag kl 18 som normalt.)</i>`;
+    const msg = `🔔 <b>[TEST] ${topGeneral.length} tilbud du bør sjekke!</b>\n\n${tgLines}\n\n${BV_TG_REMINDER}${featuredCampaigns.telegramBlock()}\n\n<i>(Dette er en manuell test - den ekte ukentlige meldingen kommer fortsatt onsdag kl 18 som normalt.)</i>`;
 
     const tgChatId = telegramDeviceStore.get(deviceId) || (favs.telegram ? telegramLinkStore.get(favs.telegram) : null);
     const tgOk = tgChatId ? await sendTelegram(msg, tgChatId) : false;
@@ -1790,7 +1791,7 @@ app.post("/dev/test-weekly-fallback", express.json(), async (req, res) => {
     let emailOk = false;
     if (favs.email) {
       const htmlCards = topGeneral.map((c) => bvOfferCard(c)).join("");
-      const htmlMsg = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2 style="color:#0F2340;">🔔 [TEST] ${topGeneral.length} tilbud du bør sjekke!</h2>${htmlCards}${BV_EMAIL_REMINDER}<p style="color:#94A3B8;font-size:12px;">(Dette er en manuell test - den ekte ukentlige meldingen kommer fortsatt onsdag kl 18 som normalt.)</p></div>`;
+      const htmlMsg = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2 style="color:#0F2340;">🔔 [TEST] ${topGeneral.length} tilbud du bør sjekke!</h2>${htmlCards}${BV_EMAIL_REMINDER}${featuredCampaigns.emailBlock()}<p style="color:#94A3B8;font-size:12px;">(Dette er en manuell test - den ekte ukentlige meldingen kommer fortsatt onsdag kl 18 som normalt.)</p></div>`;
       emailOk = await sendEmail(favs.email, "🔔 [TEST] Bonusvarsel – ukens tilbud", htmlMsg);
     }
 

@@ -47,9 +47,9 @@ exports.signPromoOffer = functions.https.onCall(async (data, context) => {
 });
 
 // ── Stripe webhook ────────────────────────────────────────────────────────────
-// PLAN_METADATA_V1: plan leses fra metadata (betalingslenke/abonnement/pris) først.
-// Beløp kan ikke brukes lenger: prøveperiode gir 0 kr, og årspris Premium (490 kr)
-// er høyere enn månedspris Elite (89 kr).
+const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
+
+// PLAN_METADATA_V1: plan leses fra metadata først (prøveperiode = 0 kr, årspris 490 kr > 89 kr)
 function planFromStripe({ metadataList = [], description = "", amount = null }) {
   for (const md of metadataList) {
     const p = md && String(md.plan || md["plan "] || "").trim().toLowerCase();
@@ -58,11 +58,9 @@ function planFromStripe({ metadataList = [], description = "", amount = null }) 
   const d = String(description || "").toLowerCase();
   if (d.includes("elite")) return "elite";
   if (d.includes("premium")) return "premium";
-  // Gammel reserve: kun månedspriser uten prøveperiode
   if (typeof amount === "number" && amount >= 8900 && amount < 49000) return "elite";
   return "premium";
 }
-const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
 
 exports.stripeWebhook = functions.https.onRequest(
   { secrets: ["STRIPE_WEBHOOK_SECRET", "STRIPE_EVENTS_KEY"] },
@@ -137,17 +135,23 @@ exports.stripeWebhook = functions.https.onRequest(
       return res.status(200).send("OK");
     }
 
-    const line0 = invoice.lines?.data?.[0] || {};
-    const plan = planFromStripe({
+    let plan = planFromStripe({
       metadataList: [
-        invoice.subscription_details?.metadata,
-        invoice.parent?.subscription_details?.metadata,
-        line0.metadata,
-        line0.price?.metadata,
+        (typeof invoice !== "undefined" && invoice) ? invoice.parent?.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.lines?.data?.[0]?.metadata : null,
+        (typeof session !== "undefined" && session) ? session.metadata : null,
       ],
-      description,
+      description: typeof description !== "undefined" ? description : "",
       amount,
     });
+    // PLAN_META_V1: metadata.plan (satt på prisen/lenken) har forrang over beløp, slik at rabattkoder ikke gir feil plan
+    const invMetaPlan = String(
+      (invoice.parent && invoice.parent.subscription_details && invoice.parent.subscription_details.metadata && invoice.parent.subscription_details.metadata.plan) ||
+      (invoice.lines && invoice.lines.data && invoice.lines.data[0] && invoice.lines.data[0].metadata && invoice.lines.data[0].metadata.plan) ||
+      ""
+    ).toLowerCase();
+    if (invMetaPlan === "elite" || invMetaPlan === "premium") plan = invMetaPlan;
     console.log(`invoice.paid: Aktiverer ${plan} for ${email}, beløp: ${amount}, desc: ${description}`);
 
     try {
@@ -192,11 +196,19 @@ exports.stripeWebhook = functions.https.onRequest(
     // STRIPE_WEBHOOK_FIX_V1: 'description' var tidligere udeklarert her og
     // kastet ReferenceError for kjøp under 89 kr.
     const amount = session.amount_total;
-    const plan = planFromStripe({
-      metadataList: [session.metadata, session.subscription_details?.metadata],
-      description,
+    let plan = planFromStripe({
+      metadataList: [
+        (typeof invoice !== "undefined" && invoice) ? invoice.parent?.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.lines?.data?.[0]?.metadata : null,
+        (typeof session !== "undefined" && session) ? session.metadata : null,
+      ],
+      description: typeof description !== "undefined" ? description : "",
       amount,
     });
+    // PLAN_META_V1: metadata.plan fra betalingslenken har forrang over beløp
+    const chkMetaPlan = String((session.metadata && session.metadata.plan) || "").toLowerCase();
+    if (chkMetaPlan === "elite" || chkMetaPlan === "premium") plan = chkMetaPlan;
 
     console.log(`Aktiverer ${plan} for ${email}`);
 

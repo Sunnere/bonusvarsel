@@ -49,6 +49,19 @@ exports.signPromoOffer = functions.https.onCall(async (data, context) => {
 // ── Stripe webhook ────────────────────────────────────────────────────────────
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
 
+// PLAN_METADATA_V1: plan leses fra metadata først (prøveperiode = 0 kr, årspris 490 kr > 89 kr)
+function planFromStripe({ metadataList = [], description = "", amount = null }) {
+  for (const md of metadataList) {
+    const p = md && String(md.plan || md["plan "] || "").trim().toLowerCase();
+    if (p === "elite" || p === "premium") return p;
+  }
+  const d = String(description || "").toLowerCase();
+  if (d.includes("elite")) return "elite";
+  if (d.includes("premium")) return "premium";
+  if (typeof amount === "number" && amount >= 8900 && amount < 49000) return "elite";
+  return "premium";
+}
+
 exports.stripeWebhook = functions.https.onRequest(
   { secrets: ["STRIPE_WEBHOOK_SECRET", "STRIPE_EVENTS_KEY"] },
   async (req, res) => {
@@ -122,8 +135,23 @@ exports.stripeWebhook = functions.https.onRequest(
       return res.status(200).send("OK");
     }
 
-    let plan = "premium";
-    if (amount >= 8900 || description.toLowerCase().includes('elite')) plan = "elite";
+    let plan = planFromStripe({
+      metadataList: [
+        (typeof invoice !== "undefined" && invoice) ? invoice.parent?.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.lines?.data?.[0]?.metadata : null,
+        (typeof session !== "undefined" && session) ? session.metadata : null,
+      ],
+      description: typeof description !== "undefined" ? description : "",
+      amount,
+    });
+    // PLAN_META_V1: metadata.plan (satt på prisen/lenken) har forrang over beløp, slik at rabattkoder ikke gir feil plan
+    const invMetaPlan = String(
+      (invoice.parent && invoice.parent.subscription_details && invoice.parent.subscription_details.metadata && invoice.parent.subscription_details.metadata.plan) ||
+      (invoice.lines && invoice.lines.data && invoice.lines.data[0] && invoice.lines.data[0].metadata && invoice.lines.data[0].metadata.plan) ||
+      ""
+    ).toLowerCase();
+    if (invMetaPlan === "elite" || invMetaPlan === "premium") plan = invMetaPlan;
     console.log(`invoice.paid: Aktiverer ${plan} for ${email}, beløp: ${amount}, desc: ${description}`);
 
     try {
@@ -168,8 +196,19 @@ exports.stripeWebhook = functions.https.onRequest(
     // STRIPE_WEBHOOK_FIX_V1: 'description' var tidligere udeklarert her og
     // kastet ReferenceError for kjøp under 89 kr.
     const amount = session.amount_total;
-    let plan = "premium";
-    if (amount >= 8900 || description.toLowerCase().includes('elite')) plan = "elite";
+    let plan = planFromStripe({
+      metadataList: [
+        (typeof invoice !== "undefined" && invoice) ? invoice.parent?.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.subscription_details?.metadata : null,
+        (typeof invoice !== "undefined" && invoice) ? invoice.lines?.data?.[0]?.metadata : null,
+        (typeof session !== "undefined" && session) ? session.metadata : null,
+      ],
+      description: typeof description !== "undefined" ? description : "",
+      amount,
+    });
+    // PLAN_META_V1: metadata.plan fra betalingslenken har forrang over beløp
+    const chkMetaPlan = String((session.metadata && session.metadata.plan) || "").toLowerCase();
+    if (chkMetaPlan === "elite" || chkMetaPlan === "premium") plan = chkMetaPlan;
 
     console.log(`Aktiverer ${plan} for ${email}`);
 

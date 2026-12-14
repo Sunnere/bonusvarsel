@@ -47,6 +47,21 @@ exports.signPromoOffer = functions.https.onCall(async (data, context) => {
 });
 
 // ── Stripe webhook ────────────────────────────────────────────────────────────
+// PLAN_METADATA_V1: plan leses fra metadata (betalingslenke/abonnement/pris) først.
+// Beløp kan ikke brukes lenger: prøveperiode gir 0 kr, og årspris Premium (490 kr)
+// er høyere enn månedspris Elite (89 kr).
+function planFromStripe({ metadataList = [], description = "", amount = null }) {
+  for (const md of metadataList) {
+    const p = md && String(md.plan || md["plan "] || "").trim().toLowerCase();
+    if (p === "elite" || p === "premium") return p;
+  }
+  const d = String(description || "").toLowerCase();
+  if (d.includes("elite")) return "elite";
+  if (d.includes("premium")) return "premium";
+  // Gammel reserve: kun månedspriser uten prøveperiode
+  if (typeof amount === "number" && amount >= 8900 && amount < 49000) return "elite";
+  return "premium";
+}
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
 
 exports.stripeWebhook = functions.https.onRequest(
@@ -122,8 +137,17 @@ exports.stripeWebhook = functions.https.onRequest(
       return res.status(200).send("OK");
     }
 
-    let plan = "premium";
-    if (amount >= 8900 || description.toLowerCase().includes('elite')) plan = "elite";
+    const line0 = invoice.lines?.data?.[0] || {};
+    const plan = planFromStripe({
+      metadataList: [
+        invoice.subscription_details?.metadata,
+        invoice.parent?.subscription_details?.metadata,
+        line0.metadata,
+        line0.price?.metadata,
+      ],
+      description,
+      amount,
+    });
     console.log(`invoice.paid: Aktiverer ${plan} for ${email}, beløp: ${amount}, desc: ${description}`);
 
     try {
@@ -168,8 +192,11 @@ exports.stripeWebhook = functions.https.onRequest(
     // STRIPE_WEBHOOK_FIX_V1: 'description' var tidligere udeklarert her og
     // kastet ReferenceError for kjøp under 89 kr.
     const amount = session.amount_total;
-    let plan = "premium";
-    if (amount >= 8900 || description.toLowerCase().includes('elite')) plan = "elite";
+    const plan = planFromStripe({
+      metadataList: [session.metadata, session.subscription_details?.metadata],
+      description,
+      amount,
+    });
 
     console.log(`Aktiverer ${plan} for ${email}`);
 
